@@ -26,7 +26,8 @@ const server = new McpServer(
   },
   {
     instructions:
-      "This MCP provides access to Bitbucket Data Center pull request operations, including fetching review comments and creating pull requests.",
+      "This MCP provides access to Bitbucket Data Center pull request operations, including fetching review comments, " +
+      "creating and updating pull requests, and checking whether a pull request is ready to merge.",
   },
 );
 

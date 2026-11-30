@@ -30,6 +30,7 @@ pnpm install
 | `get_pr_comments`      | Fetches all unresolved inline review comments for the open PR on the current branch, including full reply threads rendered as nested trees. Pass `repoPath` (from `git rev-parse --show-toplevel`) to auto-detect project, repo, and branch via git and enable clickable file links in Cursor.                                     |
 | `create_pull_request`  | Creates a pull request on Bitbucket Data Center. Auto-detects project, repo, and branch from `repoPath`. Auto-generates a PR title from branch naming convention (`<type>/<taskId>_<description>`), resolves the default target branch, validates that the branch has been pushed, and optionally adds reviewers, draft status, and screenshots (`attachments`). |
 | `get_pr_review_status` | Checks whether a pull request has been reviewed and, if so, whether it was approved. The status is derived from reviewer statuses in the Bitbucket API, without LLM analysis. Pass `prId`, or `repoPath` to use the open PR for the current branch. See [PR review status](#pr-review-status).                                     |
+| `get_pr_status`        | Read-only check of whether a pull request is ready to merge: state, review status per reviewer, merge conflicts, and Bitbucket's merge checks (such as required approvals or builds), with every reason it is not ready yet. Never merges or changes anything. See [PR status](#pr-status). |
 | `reply_to_pr_comment`  | Posts a reply to a specific pull request comment by its ID. Use the comment IDs returned by `get_pr_comments`. Useful for acknowledging a review comment or explaining what fix was applied. Pass `repoPath` (from `git rev-parse --show-toplevel`) to auto-detect project, repo, and branch.                                      |
 | `update_pull_request`  | Replaces the description (and optionally the title) of an open pull request, typically after new commits were pushed. Saves immediately; reviewers, target branch and draft status are left unchanged, and the previous description is returned. Pass `repoPath` to auto-detect project, repo, and branch. Pass `attachments` to add screenshots. |
 
@@ -61,6 +62,37 @@ Reviewers:
 ```
 
 Merge checks configured in Bitbucket (for example, a minimum number of approvals) are not evaluated, so `APPROVED` does not guarantee the PR can be merged. When `prId` is omitted, the tool looks up the open, non-draft PR for the current branch.
+
+### PR status
+
+`get_pr_status` answers "is this pull request ready to merge?" without changing anything. It is marked read-only, so MCP clients that support tool annotations run it without asking for approval.
+
+It reports the PR state, the review status (see [PR review status](#pr-review-status)) with each reviewer, merge conflicts, and Bitbucket's merge checks. The PR is ready to merge when all of the following are true:
+
+- The PR is open and not a draft.
+- The review status is `APPROVED`.
+- There are no merge conflicts.
+- All of Bitbucket's merge checks pass, such as required approvals, successful builds, and completed tasks.
+
+Otherwise, every reason is listed. Example response:
+
+```text
+PR #42: feat(CDC-123): add login flow
+From: feat/CDC-123_add-login-flow → main
+State: OPEN
+Review status: APPROVED (1 of 2 reviewer(s) approved)
+Conflicts: no
+Merge checks: 1 failing
+
+Not ready to merge:
+- Merge check: Not all required builds are successful yet
+
+Reviewers:
+- Jane Doe (jdoe): APPROVED
+- John Smith (jsmith): UNAPPROVED
+```
+
+Merge checks are only read for open, non-draft PRs, because Bitbucket does not evaluate them otherwise. Merging itself is left to Bitbucket.
 
 ## Available Prompts
 
