@@ -28,11 +28,11 @@ pnpm install
 | Name                   | Description                                                                                                                                                                                                                                                                                                                        |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_pr_comments`      | Fetches all unresolved inline review comments for the open PR on the current branch, including full reply threads rendered as nested trees. Pass `repoPath` (from `git rev-parse --show-toplevel`) to auto-detect project, repo, and branch via git and enable clickable file links in Cursor.                                     |
-| `create_pull_request`  | Creates a pull request on Bitbucket Data Center. Auto-detects project, repo, and branch from `repoPath`. Auto-generates a PR title from branch naming convention (`<type>/<taskId>_<description>`), resolves the default target branch, validates that the branch has been pushed, and optionally adds reviewers, draft status, and screenshots (`attachments`). |
+| `create_pull_request`  | Creates a pull request on Bitbucket Data Center. Auto-detects project, repo, and branch from `repoPath`. Auto-generates a PR title from branch naming convention (`<type>/<taskId>_<description>`), resolves the default target branch, validates that the branch has been pushed, and optionally adds reviewers, draft status, and screenshots (`attachments`). The description must follow the [PR description template](#pr-description-template). |
 | `get_pr_review_status` | Checks whether a pull request has been reviewed and, if so, whether it was approved. The status is derived from reviewer statuses in the Bitbucket API, without LLM analysis. Pass `prId`, or `repoPath` to use the open PR for the current branch. See [PR review status](#pr-review-status).                                     |
 | `get_pr_status`        | Read-only check of whether a pull request is ready to merge: state, review status per reviewer, merge conflicts, and Bitbucket's merge checks (such as required approvals or builds), with every reason it is not ready yet. Never merges or changes anything. See [PR status](#pr-status). |
 | `reply_to_pr_comment`  | Posts a reply to a specific pull request comment by its ID. Use the comment IDs returned by `get_pr_comments`. Useful for acknowledging a review comment or explaining what fix was applied. Pass `repoPath` (from `git rev-parse --show-toplevel`) to auto-detect project, repo, and branch.                                      |
-| `update_pull_request`  | Replaces the description (and optionally the title) of an open pull request, typically after new commits were pushed. Saves immediately; reviewers, target branch and draft status are left unchanged, and the previous description is returned. Pass `repoPath` to auto-detect project, repo, and branch. Pass `attachments` to add screenshots. |
+| `update_pull_request`  | Replaces the description (and optionally the title) of an open pull request, typically after new commits were pushed. Saves immediately; reviewers, target branch and draft status are left unchanged, and the previous description is returned. Pass `repoPath` to auto-detect project, repo, and branch. Pass `attachments` to add screenshots. The description must follow the [PR description template](#pr-description-template). |
 
 ### PR review status
 
@@ -99,9 +99,9 @@ Merge checks are only read for open, non-draft PRs, because Bitbucket does not e
 | Name                    | Description                                                                                                                                                                               |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `review-pr-comments`    | Fetches and displays all unresolved PR review comments as formatted, navigable links                                                                                                      |
-| `create-pull-request`   | Analyzes the current branch, drafts a PR title and short description following branch naming conventions, confirms with the user, then creates the pull request on Bitbucket Data Center. |
+| `create-pull-request`   | Analyzes the current branch, drafts a PR title following branch naming conventions and a description following the [PR description template](#pr-description-template), confirms with the user, then creates the pull request on Bitbucket Data Center. |
 | `rebase-onto-main`      | Detects the default branch (main or master), fetches the latest changes, rebases the current branch onto it, resolves any conflicts, and force-pushes.                                    |
-| `update-pr-description` | After new commits were pushed, rewrites the PR description to match the branch's current changes, confirms the draft with the user, then saves it.                                        |
+| `update-pr-description` | After new commits were pushed, rewrites the PR description to match the branch's current changes, following the [PR description template](#pr-description-template), confirms the draft with the user, then saves it.                                        |
 
 ## Connecting to an MCP Client
 
@@ -198,6 +198,39 @@ pnpm exec mcp-inspector --cli tsx src/index.ts -e BITBUCKET_URL=https://bitbucke
 ```
 
 Mode flags (`--web`, `--cli`, `--tui`) must come first. In `--cli` mode, put the server command before the options.
+
+## PR description template
+
+`create_pull_request` and `update_pull_request` expect the description in three sections:
+
+````markdown
+## Summary
+
+<tree, pseudocode, or diff sketch, with one or two sentences of context>
+
+## Evidence
+
+- **Before:** <screenshot / output / failing test run>
+  **After:** <screenshot / output / passing test run>
+
+## Merge Danger
+
+**Door:** <one-way or two-way>
+
+<optional: why>
+
+**Blast Radius:** <one-word description>
+
+<optional: what could be affected by the merge>
+````
+
+- **Summary** shows the change with the smallest visual that makes the point: pseudocode, a call tree, a component tree, a shallow file tree, or a `diff` sketch of one of those. Mermaid is left out because Bitbucket Data Center does not render it.
+- **Evidence** is a before and an after: screenshots for visual changes (see [Screenshots in PR descriptions](#screenshots-in-pr-descriptions)), otherwise test or console output. When nothing was verified, it says `Not verified`.
+- **Merge Danger** says whether the merge is cheap to roll back (a two-way door) or hard to reverse (a one-way door), and how far a problem would reach.
+
+A description that lacks one of the three headings, `**Door:**` or `**Blast Radius:**` is rejected before anything is uploaded or saved, and the error returns the template. Pass `freeform: true` to skip the check, for example to restore a description written before the template. A pull request created without a description is not checked.
+
+The template, the guidance and the check live in [`src/prDescription.ts`](src/prDescription.ts). The template comes from the [`show-me` skill](https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md) by Dex Horthy (HumanLayer), via Matt Pocock's `pr` skill.
 
 ## Screenshots in PR descriptions
 

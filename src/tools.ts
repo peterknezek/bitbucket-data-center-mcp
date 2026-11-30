@@ -21,6 +21,7 @@ import {
 } from "./resources.js";
 import { getEditablePr, updatePrText } from "./pullRequestUpdate.js";
 import { applyAttachments, formatUploaded, uploadAttachments, validateAttachments } from "./attachments.js";
+import { assertPrDescriptionShape, PR_DESCRIPTION_RULES, PR_DESCRIPTION_TEMPLATE } from "./prDescription.js";
 
 const attachmentsSchema = z
   .array(z.string())
@@ -34,6 +35,14 @@ const attachmentsSchema = z
       "A placeholder may be used more than once. " +
       "Files that no placeholder refers to are added to the end of the description under a \"### Screenshots\" heading. " +
       "Base names must be unique, and every placeholder must match a file, otherwise nothing is uploaded or saved.",
+  );
+
+const freeformSchema = z
+  .boolean()
+  .optional()
+  .describe(
+    "Skips the check that the description follows the Summary / Evidence / Merge Danger template. " +
+      "Set it only when the user explicitly asked for a different format, or to restore a previous description.",
   );
 
 function quoteBlock(text: string): string {
@@ -257,16 +266,20 @@ export function registerTools(server: McpServer, client: BitbucketClient) {
         "3. Extract type and taskId from the branch using pattern `(fix|feat|refactor|chore)/([A-Z]+-\\d+)_`. " +
         "Example: `feat/CDC-123_add-login` → type=feat, taskId=CDC-123. " +
         "If the branch does not match, ask the user for the Jira task ID before proceeding.\n" +
-        "4. Run `git log origin/HEAD..HEAD --oneline` and `git diff origin/HEAD..HEAD --stat` to understand what changed.\n" +
+        "4. Run `git log origin/HEAD..HEAD --oneline`, `git diff origin/HEAD..HEAD --stat` and `git diff origin/HEAD..HEAD` " +
+        "to understand what changed and how.\n" +
         "5. Draft title as `<type>(<taskId>): <brief description>` (imperative, lowercase, no period) " +
-        "and a description of 3–5 brief bullet points (what changed, not how). " +
-        "When screenshots are attached, the bullets may be followed by a screenshots section (for example a Before/After table) " +
-        "that places each image with a `{{attachment:<fileName>}}` placeholder.\n" +
-        "6. Show the draft to the user and ask for confirmation, whether to add reviewers, and whether to attach any screenshots.\n" +
+        "and a description that follows the template below.\n" +
+        "6. Show the draft to the user and ask for confirmation, whether to add reviewers, and whether to attach any screenshots " +
+        "as evidence.\n" +
         "7. Call this tool with repoPath, title, description, reviewers, and attachments (absolute image paths) if any. " +
         "The result lists each uploaded file as `fileName -> attachment:<repoId>/<attachmentId>`.\n" +
         "8. If the tool reports that the branch has not been pushed, show the suggested git push command to the user and ask for confirmation before running it. Do NOT push without confirmation.\n" +
-        "9. Stop after the PR is created. Do NOT do anything else.",
+        "9. Stop after the PR is created. Do NOT do anything else." +
+        "\n\nDescription template (a description that lacks one of its headings, `**Door:**` or `**Blast Radius:**` is rejected):\n\n" +
+        PR_DESCRIPTION_TEMPLATE +
+        "\n\n" +
+        PR_DESCRIPTION_RULES,
       inputSchema: z.object({
         repoPath: z
           .string()
@@ -298,7 +311,7 @@ export function registerTools(server: McpServer, client: BitbucketClient) {
           .string()
           .optional()
           .describe(
-            "Short bullet-point description of what changed (Markdown), optionally followed by a screenshots section. " +
+            "PR description (Markdown) that follows the Summary / Evidence / Merge Danger template from the tool description. " +
               "Use `{{attachment:<fileName>}}` placeholders to place uploaded images, e.g. " +
               "`![Login, before]({{attachment:login-before.png}})`; see attachments.",
           ),
@@ -309,9 +322,10 @@ export function registerTools(server: McpServer, client: BitbucketClient) {
         reviewers: z.array(z.string()).optional().describe("List of Bitbucket usernames to add as reviewers."),
         draft: z.boolean().optional().describe("Create as a draft pull request. Defaults to false."),
         attachments: attachmentsSchema,
+        freeform: freeformSchema,
       }),
     },
-    async ({ repoPath, project, repo, branch, title, taskId, description, targetBranch, reviewers, draft, attachments }) => {
+    async ({ repoPath, project, repo, branch, title, taskId, description, targetBranch, reviewers, draft, attachments, freeform }) => {
       let resolvedProject = project;
       let resolvedRepo = repo;
       let resolvedBranch = branch;
@@ -333,6 +347,7 @@ export function registerTools(server: McpServer, client: BitbucketClient) {
         );
       }
 
+      if (description?.trim() && !freeform) assertPrDescriptionShape(description);
       await validateAttachments(description, attachments ?? []);
 
       if (repoPath) {
@@ -626,18 +641,24 @@ export function registerTools(server: McpServer, client: BitbucketClient) {
         "Use it after new commits were pushed to the PR's branch, to bring the description in line with the changes. " +
         "Call it only once the new text is decided and the user has agreed to it: the change is saved immediately. " +
         "Reviewers, target branch and draft status are kept as they are. " +
-        "The previous description is returned so it can be restored if needed. " +
+        "The previous description is returned so it can be restored if needed (pass `freeform: true` when it predates the template). " +
         "Pass attachments (absolute image paths) to upload screenshots; place them with `{{attachment:<fileName>}}` placeholders " +
         "in the description, or let them be added to the end under a \"### Screenshots\" heading. " +
         "The result lists each uploaded file as `fileName -> attachment:<repoId>/<attachmentId>`; " +
         "reuse those references in later edits instead of uploading the files again. " +
         "Pass prId to edit a specific PR, otherwise the open PR for the current branch is used. " +
-        "Pass repoPath (from `git rev-parse --show-toplevel`) to auto-detect project, repo, and branch.",
+        "Pass repoPath (from `git rev-parse --show-toplevel`) to auto-detect project, repo, and branch." +
+        "\n\nRead `git diff origin/HEAD..HEAD` before drafting, and write the description with this template " +
+        "(a description that lacks one of its headings, `**Door:**` or `**Blast Radius:**` is rejected):\n\n" +
+        PR_DESCRIPTION_TEMPLATE +
+        "\n\n" +
+        PR_DESCRIPTION_RULES,
       inputSchema: z.object({
         description: z
           .string()
           .describe(
-            "The complete new PR description (Markdown). Replaces the current one. " +
+            "The complete new PR description (Markdown), following the Summary / Evidence / Merge Danger template " +
+              "from the tool description. Replaces the current one. " +
               "Use `{{attachment:<fileName>}}` placeholders to place uploaded images, e.g. " +
               "`![Login, after]({{attachment:login-after.png}})`; see attachments. " +
               "Existing `attachment:<repoId>/<attachmentId>` references are kept as they are, so images already in the " +
@@ -668,10 +689,11 @@ export function registerTools(server: McpServer, client: BitbucketClient) {
           .optional()
           .describe("Source branch. Inferred from git when repoPath is provided. Ignored when prId is given."),
         attachments: attachmentsSchema,
+        freeform: freeformSchema,
       }),
       annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async ({ description, title, prId, repoPath, project, repo, branch, attachments }) => {
+    async ({ description, title, prId, repoPath, project, repo, branch, attachments, freeform }) => {
       let resolvedProject = project;
       let resolvedRepo = repo;
       let resolvedBranch = branch;
@@ -695,6 +717,7 @@ export function registerTools(server: McpServer, client: BitbucketClient) {
         );
       }
 
+      if (!freeform) assertPrDescriptionShape(description);
       await validateAttachments(description, attachments ?? []);
 
       const resolvedPrId =

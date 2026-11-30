@@ -1,4 +1,5 @@
 import { type McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { PR_DESCRIPTION_GUIDE } from "./prDescription.js";
 
 export function registerPrompts(server: McpServer) {
   server.registerPrompt(
@@ -52,7 +53,7 @@ Follow these steps exactly:
     {
       title: "Create Pull Request",
       description:
-        "Analyzes the current branch, drafts a PR title and short description following git conventions, confirms with the user, then creates the pull request on Bitbucket Data Center.",
+        "Analyzes the current branch, drafts a PR title and a Summary / Evidence / Merge Danger description, confirms with the user, then creates the pull request on Bitbucket Data Center.",
     },
     async () => ({
       messages: [
@@ -70,13 +71,17 @@ Follow these steps exactly:
    - Example: \`feat/CDC-123_add-login-flow\` → type=feat, taskId=CDC-123
    - If the branch does not match, ask the user: "What is the Jira task ID for this work? (e.g. CDC-123)" and wait for their answer before continuing.
 4. Run \`git log origin/HEAD..HEAD --oneline\` to see the commits on this branch.
-5. Run \`git diff origin/HEAD..HEAD --stat\` to understand what files changed.
+5. Run \`git diff origin/HEAD..HEAD --stat\` to see which files changed, then \`git diff origin/HEAD..HEAD\` to read the changes themselves. For a very large diff, read the files that matter most.
 6. Draft:
    - **Title**: \`<type>(<taskId>): <brief description>\` — imperative mood, lowercase, no period
-   - **Description**: 3–5 bullet points max, each one brief (what changed, not how). If the user gives screenshots, the bullets may be followed by a screenshots section that places each image with a \`{{attachment:<fileName>}}\` placeholder, where \`<fileName>\` is the image's base name, for example a Before/After table with \`![Login, before]({{attachment:login-before.png}})\` in its cells. Screenshots without a placeholder are added under a "### Screenshots" heading at the end.
+   - **Description**: follow the "PR description" guidance below.
 7. Show the draft to the user and ask: "Does this look good? Any changes, reviewers or screenshots to add?"
 8. Once confirmed, call \`create_pull_request\` with \`repoPath\`, \`title\`, \`description\`, \`reviewers\` (if any were specified), and \`attachments\` (absolute paths of any screenshots the user gave).
-9. Stop. Do NOT do anything else after the pull request is created.`,
+9. Stop. Do NOT do anything else after the pull request is created.
+
+## PR description
+
+${PR_DESCRIPTION_GUIDE}`,
           },
         },
       ],
@@ -102,11 +107,15 @@ Follow these steps exactly:
 
 1. Run \`git rev-parse --show-toplevel\` to get the repo path.
 2. Run \`git status -sb\` to check the branch is pushed. If it is ahead of its upstream, show the user \`git push\` and ask for confirmation before running it. Do NOT push without confirmation.
-3. Run \`git log origin/HEAD..HEAD --oneline\` and \`git diff origin/HEAD..HEAD --stat\` to see everything the branch changes, including the new commits.
-4. Draft the description: 3–5 brief bullet points covering the whole branch as it is now (what changed, not how), optionally followed by a screenshots section. Keep any existing \`![...](attachment:<repoId>/<attachmentId>)\` images unchanged so they stay visible.
+3. Run \`git log origin/HEAD..HEAD --oneline\`, \`git diff origin/HEAD..HEAD --stat\` and \`git diff origin/HEAD..HEAD\` to see everything the branch changes, including the new commits. For a very large diff, read the files that matter most.
+4. Draft the description for the whole branch as it is now, following the "PR description" guidance below. Keep any existing \`![...](attachment:<repoId>/<attachmentId>)\` images unchanged so they stay visible, moving them into the Evidence section where they fit.
 5. Show the draft to the user and ask: "Update the PR description to this?"
-6. Once confirmed, call \`update_pull_request\` with \`repoPath\` and \`description\`.
-7. Stop. Do NOT do anything else after the description is updated.`,
+6. Once confirmed, call \`update_pull_request\` with \`repoPath\`, \`description\`, and \`attachments\` (absolute paths of any new screenshots the user gave).
+7. Stop. Do NOT do anything else after the description is updated.
+
+## PR description
+
+${PR_DESCRIPTION_GUIDE}`,
           },
         },
       ],
