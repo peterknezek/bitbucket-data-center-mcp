@@ -22,7 +22,7 @@ const server = new McpServer(
   {
     name: "bitbucket-data-center-mcp",
     title: "Bitbucket Data Center MCP",
-    version: "0.1.0",
+    version: "0.6.0",
   },
   {
     instructions:
