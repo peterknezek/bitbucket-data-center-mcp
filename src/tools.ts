@@ -9,9 +9,15 @@ import {
   createPr,
   replyToPrComment,
   getPrReviewStatus,
+  getPr,
+  reviewStatusFromPr,
+  getMergeability,
+  getMergeBlockers,
   type CommentResult,
+  type Mergeability,
   type ReplyResult,
   type ReviewStatusResult,
+  type PullRequestDetails,
 } from "./resources.js";
 import { getEditablePr, updatePrText } from "./pullRequestUpdate.js";
 import { applyAttachments, formatUploaded, uploadAttachments, validateAttachments } from "./attachments.js";
@@ -102,6 +108,47 @@ function formatReviewStatus(result: ReviewStatusResult): string {
 
   if (result.url) lines.push(``, result.url);
 
+  return lines.join("\n");
+}
+
+function formatPrStatus(
+  pr: PullRequestDetails,
+  review: ReviewStatusResult,
+  mergeability: Mergeability | null,
+  blockers: string[],
+): string {
+  const total = review.reviewers.length;
+  const lines = [
+    `PR #${pr.id}: ${pr.title}`,
+    `From: ${pr.fromRef.displayId} → ${pr.toRef.displayId}`,
+    `State: ${pr.state}${pr.draft ? " (draft)" : ""}`,
+    `Review status: ${review.status} (${review.approvals} of ${total} reviewer(s) approved)`,
+    `Conflicts: ${mergeability ? (mergeability.conflicted ? "yes" : "no") : "not checked"}`,
+    `Merge checks: ${
+      mergeability
+        ? mergeability.vetoes.length
+          ? `${mergeability.vetoes.length} failing`
+          : mergeability.pending
+            ? "still being computed"
+            : "passing"
+        : `not checked (${pr.state !== "OPEN" ? `PR is ${pr.state}` : "PR is a draft"})`
+    }`,
+    ``,
+  ];
+
+  if (pr.state === "MERGED") {
+    lines.push(`Already merged.`);
+  } else if (blockers.length === 0) {
+    lines.push(`Ready to merge: approved, no conflicts, and all Bitbucket merge checks pass.`);
+  } else {
+    lines.push(`Not ready to merge:`, ...blockers.map((b) => `- ${b}`));
+  }
+
+  if (total > 0) {
+    lines.push(``, `Reviewers:`);
+    for (const r of review.reviewers) lines.push(`- ${r.displayName} (${r.name}): ${r.status}`);
+  }
+  if (review.url) lines.push(``, review.url);
   return lines.join("\n");
 }
 
@@ -425,6 +472,82 @@ export function registerTools(server: McpServer, client: BitbucketClient) {
       return {
         content: [{ type: "text", text: formatReviewStatus(result) }],
       };
+    },
+  );
+
+  server.registerTool(
+    "get_pr_status",
+    {
+      title: "Get PR Status",
+      description:
+        "Read-only check of whether a pull request is ready to merge. It never merges or changes anything. " +
+        "Reports the PR state (open, draft, merged, declined), the review status with each reviewer, merge conflicts, " +
+        "and Bitbucket's merge checks (for example required approvals, successful builds, or open tasks), " +
+        "then lists every reason the PR is not ready to merge yet. " +
+        "Determined from the Bitbucket API — no analysis needed; present the result as returned. " +
+        "Pass prId to check a specific PR, otherwise the open PR for the current branch is used. " +
+        "Pass repoPath (from `git rev-parse --show-toplevel`) to auto-detect project, repo, and branch.",
+      inputSchema: z.object({
+        prId: z
+          .number()
+          .optional()
+          .describe("Pull request ID. If omitted, the open pull request for the branch is used."),
+        repoPath: z
+          .string()
+          .optional()
+          .describe(
+            "Absolute path to the local repository root (from `git rev-parse --show-toplevel`). " +
+              "Auto-detects project, repo, and branch via git.",
+          ),
+        project: z
+          .string()
+          .optional()
+          .describe("Bitbucket project key. Inferred from git remote when repoPath is provided."),
+        repo: z
+          .string()
+          .optional()
+          .describe("Bitbucket repository slug. Inferred from git remote when repoPath is provided."),
+        branch: z
+          .string()
+          .optional()
+          .describe("Source branch. Inferred from git when repoPath is provided. Ignored when prId is given."),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ prId, repoPath, project, repo, branch }) => {
+      let resolvedProject = project;
+      let resolvedRepo = repo;
+      let resolvedBranch = branch;
+
+      if (repoPath && (!resolvedProject || !resolvedRepo || (prId == null && !resolvedBranch))) {
+        const remoteUrl = git("git remote get-url origin", repoPath);
+        const parsed = parseRemoteUrl(remoteUrl);
+        if (!parsed) {
+          throw new Error(`Could not parse git remote URL: ${remoteUrl}`);
+        }
+        resolvedProject = resolvedProject ?? parsed.project;
+        resolvedRepo = resolvedRepo ?? parsed.repo;
+        if (prId == null) {
+          resolvedBranch = resolvedBranch ?? git("git branch --show-current", repoPath);
+        }
+      }
+
+      if (!resolvedProject || !resolvedRepo || (prId == null && !resolvedBranch)) {
+        throw new Error(
+          "Provide repoPath (from `git rev-parse --show-toplevel`) or pass project and repo together with prId or branch.",
+        );
+      }
+
+      const resolvedPrId =
+        prId ?? (await findOpenPrForBranch(client, resolvedProject, resolvedRepo, resolvedBranch!));
+      const pr = await getPr(client, resolvedProject, resolvedRepo, resolvedPrId);
+      // Bitbucket rejects the merge check for closed and draft PRs, so it is only read for open, non-draft ones.
+      const mergeability =
+        pr.state === "OPEN" && !pr.draft ? await getMergeability(client, resolvedProject, resolvedRepo, pr.id) : null;
+      const review = reviewStatusFromPr(pr);
+      const blockers = getMergeBlockers(pr, review, mergeability);
+
+      return { content: [{ type: "text", text: formatPrStatus(pr, review, mergeability, blockers) }] };
     },
   );
 
